@@ -31,7 +31,7 @@ It works offline, and your data stays on your own device.
 ## What's in it
 
 - **Today.** The class on now or next, a reminder to mark attendance, the next exam, deadlines for the next two weeks, a focus timer (or log study time you did elsewhere) and a summary of your week or month.
-- **Classes.** Attendance per subject, how many classes you can still miss before the semester ends, a planner for a day off, the timetable, a month calendar, deadlines and holidays.
+- **Classes.** Attendance per subject, how many classes you can still miss before the semester ends, a planner for a day off, the timetable, a month calendar with exam days marked, deadlines and holidays.
 - **Health.** Workouts with best-set tracking and notes, cardio, food by meal, water, daily goals with a four-week history, weight and waist. You can log any of these for an earlier day.
 - **Settings.** Choose which sections show, your attendance target and last day of classes, light or dark theme, and backups.
 

@@ -400,6 +400,10 @@ h1{text-wrap:balance;letter-spacing:.01em}
 .cd.today{box-shadow:inset 0 0 0 2px var(--hl)}
 .cd[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--ink);background:var(--paper3)}
 .cd .hh{font:600 10px/1 var(--sans);letter-spacing:.04em;text-transform:uppercase}
+.cd.exd{background:color-mix(in srgb,var(--edge) 18%,var(--paper2))}
+.cd .hh.ex{color:var(--edge)}
+.key.ke::before{background:var(--edge)}
+.caldet .exl{margin:4px 0 8px}
 .dots{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;max-width:32px}
 .dots i{width:6px;height:6px;background:var(--rule)}
 .dots i.p{background:var(--ok)}.dots i.a{background:var(--margin)}.dots i.c{background:var(--muted)}.dots i.u{background:none;box-shadow:inset 0 0 0 1.5px var(--muted)}
@@ -2219,22 +2223,23 @@ const dlImpPanel = () => {
 };
 const holSec = () => `<section class="sec"><div class="mc"><h2>Holidays</h2><p class="sub sm">Hidden from your timetable and attendance.</p><div style="margin-top:12px">${holList()}</div><div class="btns" style="margin-top:12px"><button class="btn small primary" data-act="bs" data-v="addHol">Add a holiday</button><button class="btn small" data-act="bs" data-v="impHol">Import academic calendar</button></div></div></section>`;
 
+const exOn = k => S.dl.filter(x => x.ex && x.from <= k && k <= x.to);
 const calHTML = () => {
   const now = new Date(), base = new Date(now.getFullYear(), now.getMonth() + (ui.calM || 0), 1), y = base.getFullYear(), mo = base.getMonth(), days = new Date(y, mo + 1, 0).getDate(), lead = (base.getDay() + 6) % 7, t0 = dk(), cut = MCUT();
   let p = 0, a = 0;
   const cells = [...Array(lead)].map(() => '<span></span>');
   for (let i = 1; i <= days; i++) {
-    const d = new Date(y, mo, i), k = dk(d), hol = S.hol[k], l = hol ? [] : slotsOn(d.getDay()), mk = S.marks[k] || {};
+    const d = new Date(y, mo, i), k = dk(d), hol = S.hol[k], l = hol ? [] : slotsOn(d.getDay()), mk = S.marks[k] || {}, ex = exOn(k);
     const dots = l.map(s => { const m = mk[s.id], w = wt(s, slotC(s, k)); if (m === 'p') p += w; else if (m === 'a') a += w; return `<i class="${m || (k < t0 ? 'u' : 'f')}"></i>`; }).join('');
-    cells.push(`<button class="cd${k === t0 ? ' today' : ''}${hol ? ' hol' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-act="calDay" data-v="${k}" aria-pressed="${ui.calSel === k}" aria-label="${DAYS[d.getDay()]} ${i} ${MO[mo]}${hol ? `, holiday: ${esc(hol)}` : l.length ? `, ${pl(l.length, 'class', 'classes')}` : ''}"><span>${i}</span>${hol ? '<b class="hh">off</b>' : `<span class="dots">${dots}</span>`}</button>`);
+    cells.push(`<button class="cd${k === t0 ? ' today' : ''}${hol ? ' hol' : ''}${d.getDay() === 0 ? ' sun' : ''}${ex.length ? ' exd' : ''}" data-act="calDay" data-v="${k}" aria-pressed="${ui.calSel === k}" aria-label="${DAYS[d.getDay()]} ${i} ${MO[mo]}${hol ? `, holiday: ${esc(hol)}` : l.length ? `, ${pl(l.length, 'class', 'classes')}` : ''}${ex.length ? `, ${pl(ex.length, 'exam', 'exams')}: ${esc(ex.map(x => x.title).join('; '))}` : ''}"><span>${i}</span>${hol ? '<b class="hh">off</b>' : `<span class="dots">${dots}</span>`}${ex.length ? '<b class="hh ex">exam</b>' : ''}</button>`);
   }
   const sel = ui.calSel && ui.calSel.slice(0, 7) === `${y}-${pad(mo + 1)}` ? ui.calSel : null;
   let det = '';
   if (sel) {
-    const d = parseD(sel), hol = S.hol[sel], l = slotsOn(d.getDay()), can = sel <= t0 && sel >= cut;
-    det = `<div class="caldet"><h3 class="h4" style="margin:0 0 4px">${WD[d.getDay()]} ${d.getDate()} ${MO[mo]}</h3>${hol ? `<p class="hl">Holiday: ${esc(hol)}</p><button class="link" data-act="holDel" data-id="${sel}" data-v="${sel}">Make it a class day again</button>` : `${l.length ? `${sel <= t0 && !can ? '<p class="muted">Too far back to mark. Fix totals by tapping the subject above.</p>' : sel > t0 ? '<p class="muted">You can mark these on the day.</p>' : ''}<ol class="tl">${l.map(s => slotRow(s, sel, can)).join('')}</ol>` : '<p class="muted">No classes on this day.</p>'}<button class="link" data-act="holDay" data-v="${sel}">Make this day a holiday</button>`}</div>`;
+    const d = parseD(sel), hol = S.hol[sel], l = slotsOn(d.getDay()), can = sel <= t0 && sel >= cut, ex = exOn(sel);
+    det = `<div class="caldet"><h3 class="h4" style="margin:0 0 4px">${WD[d.getDay()]} ${d.getDate()} ${MO[mo]}</h3>${ex.length ? `<ul class="dlist exl">${ex.map(x => dlRow(x)).join('')}</ul>` : ''}${hol ? `<p class="hl">Holiday: ${esc(hol)}</p><button class="link" data-act="holDel" data-id="${sel}" data-v="${sel}">Make it a class day again</button>` : `${l.length ? `${sel <= t0 && !can ? '<p class="muted">Too far back to mark. Fix totals by tapping the subject above.</p>' : sel > t0 ? '<p class="muted">You can mark these on the day.</p>' : ''}<ol class="tl">${l.map(s => slotRow(s, sel, can)).join('')}</ol>` : '<p class="muted">No classes on this day.</p>'}<button class="link" data-act="holDay" data-v="${sel}">Make this day a holiday</button>`}</div>`;
   }
-  return `<div class="calnav"><button class="btn small" data-act="calM" data-v="-1" aria-label="Previous month">‹</button><h2>${MO[mo]} ${y}</h2><button class="btn small" data-act="calM" data-v="1" aria-label="Next month">›</button></div><div class="cal" role="group" aria-label="${MO[mo]} ${y}">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="cw" aria-hidden="true">${x}</span>`).join('')}${cells.join('')}</div><div class="keys"><span class="key kp">Present</span><span class="key ka">Absent</span><span class="key ku">Not marked</span><span class="key kh">Holiday</span></div>${p + a ? `<p class="muted" style="margin-top:6px">${MO[mo]}: ${p} of ${p + a} marked classes attended (${pctTxt(p / (p + a) * 100)}).</p>` : ''}${det}`;
+  return `<div class="calnav"><button class="btn small" data-act="calM" data-v="-1" aria-label="Previous month">‹</button><h2>${MO[mo]} ${y}</h2><button class="btn small" data-act="calM" data-v="1" aria-label="Next month">›</button></div><div class="cal" role="group" aria-label="${MO[mo]} ${y}">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="cw" aria-hidden="true">${x}</span>`).join('')}${cells.join('')}</div><div class="keys"><span class="key kp">Present</span><span class="key ka">Absent</span><span class="key ku">Not marked</span><span class="key kh">Holiday</span><span class="key ke">Exam</span></div>${p + a ? `<p class="muted" style="margin-top:6px">${MO[mo]}: ${p} of ${p + a} marked classes attended (${pctTxt(p / (p + a) * 100)}).</p>` : ''}${det}`;
 };
 
 const A = {
