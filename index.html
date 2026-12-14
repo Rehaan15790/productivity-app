@@ -641,7 +641,10 @@ const SEED = {
 };
 const KINDS = ['Lecture', 'Lab', 'Tutorial', 'Online'];
 const KIND = { Lecture: 'lecture', Lab: 'lab', Tutorial: 'tutorial', Online: 'online session' };
-const course = (id, short, name, credits, a = 0, t = 0) => ({ id, short, name, credits, a, t });
+const course = (id, short, name, credits, a = 0, t = 0, pa = 0, pt = 0) => ({ id, short, name, credits, a, t, pa, pt });
+// Labs count as practicals and every other class as theory. pa and pt are the practical part of a and t, so theory is a - pa of t - pt.
+const isPr = s => s.k === 'Lab';
+const fixPr = c => { c.t = cnt(c.t); c.pt = Math.min(cnt(c.pt), c.t); c.pa = Math.min(cnt(c.pa), c.pt); c.a = Math.min(cnt(c.a), c.pa + c.t - c.pt); if (c.a < c.pa) c.pa = c.a; return c; };
 
 const PMIN = [20, 30, 45, 60];
 const REST = [60, 90, 120, 180];
@@ -694,7 +697,7 @@ const exParse = txt => String(txt).split('\n').map(l => {
 const exList = v => arr(v).filter(e => e && str(e.n, 40).trim()).slice(0, 20).map(e => ({ n: str(e.n, 40).trim(), t: TGT.test(e.t) ? e.t : '' }));
 const MODS = [['study', 'Classes', 'Timetable, attendance, deadlines and the focus timer.'], ['gym', 'Gym', 'Workouts, sets and cardio.'], ['food', 'Food', 'Calories and protein.'], ['daily', 'Daily goals', 'Habits like water and sleep, ticked off each day.'], ['body', 'Progress', 'Weight, waist, goals and lift records.']];
 const modOn = k => S.mods[k] !== false;
-const blank = () => ({ v: 17, updatedAt: 0, seeded: false, mods: Object.fromEntries(MODS.map(([k]) => [k, true])), sem: 'Semester 1', batch: '', target: 75, routine: { commute: 30, gym: '17:00', project: '19:30', projectMin: 30, study: '20:30', sleep: '22:45' }, courses: [], slots: [], marks: {}, sub: {}, hol: {}, dl: [], gpa: { sems: [], target: '', next: '' }, focus: { log: {}, proj: {} }, gym: { days: 4, plans: [], log: [], prev: [] }, health: { goal: null, w: {}, waist: {}, habits: [], ticks: {}, water: {}, wt: 12, goals: [], prof: { ...PROF0, set: false } }, food: { log: {}, my: food0() }, cardio: [], semEnd: '', bkAt: 0 });
+const blank = () => ({ v: 18, updatedAt: 0, seeded: false, mods: Object.fromEntries(MODS.map(([k]) => [k, true])), sem: 'Semester 1', batch: '', target: 75, routine: { commute: 30, gym: '17:00', project: '19:30', projectMin: 30, study: '20:30', sleep: '22:45' }, courses: [], slots: [], marks: {}, sub: {}, hol: {}, dl: [], gpa: { sems: [], target: '', next: '' }, focus: { log: {}, proj: {} }, gym: { days: 4, plans: [], log: [], prev: [] }, health: { goal: null, w: {}, waist: {}, habits: [], ticks: {}, water: {}, wt: 12, goals: [], prof: { ...PROF0, set: false } }, food: { log: {}, my: food0() }, cardio: [], semEnd: '', bkAt: 0 });
 const seed = (b, legacy) => {
   b.seeded = true;
   b.sem = SEED.sem;
@@ -795,7 +798,7 @@ const norm = raw => {
     b.target = Math.min(100, Math.max(50, Math.round(+s.target) || 75));
     const r = obj(s.routine), tm = (v, d) => TIME.test(v) ? v : v === '' ? '' : d;
     b.routine = { commute: Math.min(180, r.commute == null ? 30 : cnt(r.commute)), gym: TIME.test(r.gym) ? r.gym : '', project: tm(r.project, '19:30'), projectMin: PMIN.includes(+r.projectMin) ? +r.projectMin : 30, study: tm(r.study, '20:30'), sleep: tm(r.sleep, '22:45') };
-    b.courses = arr(s.courses).filter(x => x && x.id).map(x => { const t = cnt(x.t); return course(String(x.id).slice(0, 40), str(x.short, 12) || initials(x.name), str(x.name) || 'Subject', num(x.credits, 0, 40) ?? 0, Math.min(cnt(x.a), t), t); });
+    b.courses = arr(s.courses).filter(x => x && x.id).map(x => { const t = cnt(x.t); return course(String(x.id).slice(0, 40), str(x.short, 12) || initials(x.name), str(x.name) || 'Subject', num(x.credits, 0, 40) ?? 0, Math.min(cnt(x.a), t), t, cnt(x.pa), cnt(x.pt)); });
     b.slots = arr(s.slots).filter(x => x && x.id && +x.day >= 1 && +x.day <= 6 && TIME.test(x.start) && TIME.test(x.end)).map(x => ({ id: String(x.id).replace(/[^\w.-]/g, ''), day: +x.day, start: x.start, end: x.end, c: String(x.c || ''), k: KINDS.includes(x.k) ? x.k : 'Lecture', room: str(x.room, 30), who: str(x.who) })).filter(x => x.id); // slot ids go into HTML attributes, so a restored backup can't carry markup in one
     arr(s.courses).forEach(x => { const c = x && x.lab2 && b.courses.find(y => y.id === String(x.id).slice(0, 40)); if (c) c.lab2 = true; });
     for (const [k, v] of Object.entries(obj(s.hol))) if (DATE.test(k) && typeof v === 'string') b.hol[k] = str(v, 40) || 'Holiday';
@@ -819,11 +822,20 @@ const norm = raw => {
     b.health.habits = [...b.health.habits, ...HAB0.slice(2).filter(([id]) => !hid.has(id)).map(([id, name]) => ({ id, name }))].slice(0, 10);
   }
   if (!b.seeded && !(+s.v >= 2) && Object.keys(s).length) seed(b, legacy);
+  // v18: practicals get their own count. Older saves kept one total per subject, so the practical part starts from the lab classes still in the marks.
+  if (+s.v < 18) Object.entries(b.marks).forEach(([k, m]) => Object.entries(m).forEach(([sid, v]) => {
+    const sl = b.slots.find(x => x.id === sid), c = sl && isPr(sl) && ['p', 'a'].includes(v) && b.courses.find(x => x.id === ((b.sub[k] || {})[sid] || sl.c));
+    if (!c) return;
+    const w = c.lab2 ? 2 : 1;
+    c.pt += w;
+    if (v === 'p') c.pa += w;
+  }));
+  b.courses.forEach(fixPr);
   return b;
 };
 const raw0 = LS.get('nb.state');
 let S = norm(raw0);
-if (!raw0 || +raw0.v !== 17) LS.set('nb.state', S);
+if (!raw0 || +raw0.v !== 18) LS.set('nb.state', S);
 const baseAt = S.updatedAt;
 const ui = Object.assign({ tab: 'today', open: {}, topic: null, filter: 'all', len: 25, timer: null, notice: null, attOpen: null, day: 0, ttEdit: false, course: null, unit: null, planEdit: false, mEdit: null, what: 'study', gp: null, gpD: null, gEx: null, gEdit: false, hEdit: false, quiz: null, lift: null, rest: null, restLen: 90, cpart: 'units', hpart: 'gym', pEdit: false, fOpen: null, fEd: false, fMy: null }, LS.get('nb.ui') || {});
 if (ui.what !== 'project') ui.what = 'study';
@@ -952,9 +964,12 @@ const MARKS = [['p', 'Present'], ['a', 'Absent'], ['c', 'No class']];
 // Below this many classes marked, a percentage swings wildly, so Today shows no attendance warning yet.
 const ATT_MIN = 5;
 // A marked class shows only its choice (tap it to undo) and a Change link that brings back all three.
+// On an exam day a class nobody marked counts as "No class". Marking it Present or Absent still counts it.
+const exDay = k => S.dl.some(x => x.ex && x.from <= k && k <= x.to);
+const markOf = (k, sid) => (S.marks[k] || {})[sid] || (exDay(k) ? 'c' : undefined);
 const markSeg = (s, k) => {
-  const m = (S.marks[k] || {})[s.id], all = !m || ui.markOpen === `${k}.${s.id}`, L = all ? MARKS : MARKS.filter(([v]) => v === m);
-  return `<div class="seg3" role="group" aria-label="Attendance: ${esc(slotName(s, k))}">${L.map(([v, l]) => `<button data-act="mark" data-id="${s.id}" data-v="${v}" data-k="${k}" aria-pressed="${m === v}">${l}</button>`).join('')}${all ? '' : `<button class="link" data-act="markOpen" data-id="${s.id}" data-k="${k}">Change</button>`}</div>`;
+  const sm = (S.marks[k] || {})[s.id], m = markOf(k, s.id), all = !m || ui.markOpen === `${k}.${s.id}`, L = all ? MARKS : MARKS.filter(([v]) => v === m);
+  return `${!sm && m ? '<p class="evs">Exam day, so this counts as no class.</p>' : ''}<div class="seg3" role="group" aria-label="Attendance: ${esc(slotName(s, k))}">${L.map(([v, l]) => `<button data-act="mark" data-id="${s.id}" data-v="${v}" data-k="${k}" aria-pressed="${m === v}">${l}</button>`).join('')}${all ? '' : `<button class="link" data-act="markOpen" data-id="${s.id}" data-k="${k}">Change</button>`}</div>`;
 };
 const upcoming = days => { const t0 = dk(); return S.dl.filter(d => !d.done && d.to >= t0 && dayDiff(t0, d.from) <= days).sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)); };
 const f1 = n => String(Math.round(n * 10) / 10);
@@ -1007,9 +1022,9 @@ const dayRows = d => {
   const nextI = list.findIndex(s => hm(s.start) > now);
   const warned = new Set();
   list.forEach((s, i) => {
-    const id = slotC(s, k), c = cById(id), info = c && c.t >= ATT_MIN ? attInfo(c, S.target) : null, meta = slotMeta(s, k), warn = info && info.cls !== 'ok' && !warned.has(id);
-    if (warn) warned.add(id);
-    ev.push({ t: hm(s.start), d: Math.max(15, hm(s.end) - hm(s.start)), cls: `cl ${scls(id)}`, h: `<p class="ev">${esc(slotName(s, k))}<span class="evt"> until ${fmtT(hm(s.end))}</span></p>${meta ? `<p class="evs">${meta}</p>` : ''}${warn ? `<p class="evs ${info.cls}">${esc(c.short)} attendance ${pctTxt(info.pct)}. ${info.msg}</p>` : ''}${hm(s.start) <= now || i === nextI ? markSeg(s, k) : ''}${swapHTML(s, k)}` });
+    const id = slotC(s, k), c = cById(id), pk = slotPart(c, s), x = c && partOf(c, pk), info = x && x.t >= ATT_MIN ? attInfo(x, S.target) : null, meta = slotMeta(s, k), warn = info && info.cls !== 'ok' && !warned.has(id + pk);
+    if (warn) warned.add(id + pk);
+    ev.push({ t: hm(s.start), d: Math.max(15, hm(s.end) - hm(s.start)), cls: `cl ${scls(id)}`, h: `<p class="ev">${esc(slotName(s, k))}<span class="evt"> until ${fmtT(hm(s.end))}</span></p>${meta ? `<p class="evs">${meta}</p>` : ''}${warn ? `<p class="evs ${info.cls}">${esc(c.short)}${pk ? ` ${x.l.toLowerCase()}` : ''} attendance ${pctTxt(info.pct)}. ${info.msg}</p>` : ''}${hm(s.start) <= now || i === nextI ? markSeg(s, k) : ''}${swapHTML(s, k)}` });
   });
   const gl = gymLine();
   if (inP.length) ev.push({ t: Math.max(...inP.map(s => hm(s.end))) + R.commute, d: 30, h: `<p class="ev">Home</p><p class="evs">${hm(R.gym) === null ? `Free time for games and the gym${gl ? `. ${esc(gl)}` : ''}` : 'Free time'}</p>` });
@@ -1041,23 +1056,14 @@ const planForm = () => {
   return `<div class="edit" style="margin:8px 0 4px;width:100%">${f.map((x, i) => i % 2 ? '' : `<div class="two">${x}${f[i + 1] || ''}</div>`).join('')}</div>`;
 };
 const overallTxt = () => { const s = S.courses, a = s.reduce((x, y) => x + Math.min(y.a, y.t), 0), n = s.reduce((x, y) => x + y.t, 0); return n ? `${a} of ${n} classes attended` : 'Mark classes on Today, or tap a subject to enter your ERP totals.'; };
-const attBar = (c, i) => `<span class="bar ${i.cls === 'bad' ? 'low' : i.cls === 'ok' ? 'ok' : ''}"><i style="width:${(c.t ? Math.min(c.a, c.t) / c.t * 100 : 0).toFixed(1)}%"></i></span>`;
+const attBar = (c, i) => { const x = i.p || c; return `<span class="bar ${i.cls === 'bad' ? 'low' : i.cls === 'ok' ? 'ok' : ''}"><i style="width:${(x.t ? Math.min(x.a, x.t) / x.t * 100 : 0).toFixed(1)}%"></i></span>`; };
 const weekDate = wd => { const t = new Date(); return shift(t, wd - ((t.getDay() + 6) % 7 + 1)); };
 const slotRow = (s, k, can) => `<li class="tlr cl ${scls(slotC(s, k))}"><p class="mn tm"><span>${fmtT(hm(s.start))}</span></p><div class="mc"><p class="ev">${esc(slotName(s, k))}<span class="evt"> until ${fmtT(hm(s.end))}</span></p>${slotMeta(s, k) ? `<p class="evs">${slotMeta(s, k)}</p>` : ''}${ui.ttEdit ? `<div class="btns"><button class="link" data-act="bs" data-v="slot:${s.id}">Edit</button><button class="link danger" data-act="slotDel" data-id="${s.id}">Remove</button></div>` : `${can ? markSeg(s, k) : ''}${swapHTML(s, k)}`}</div></li>`;
 const addSlotForm = (wd, s = null) => S.courses.length ? `<div class="edit"><h3 class="h4" style="margin:0">${s ? 'Edit class' : 'Add a class'}</h3><div class="two"><label>Day<select id="nsD">${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}"${n === wd ? ' selected' : ''}>${WD[n]}</option>`).join('')}</select></label><label>Subject<select id="nsC">${S.courses.map(c => `<option value="${esc(c.id)}"${s && s.c === c.id ? ' selected' : ''}>${esc(c.short)}</option>`).join('')}</select></label></div><div class="two"><label>Starts<input id="nsS" type="time" value="${s ? s.start : '09:00'}"></label><label>Ends<input id="nsE" type="time" value="${s ? s.end : '10:00'}"></label></div><div class="two"><label>Type<select id="nsK">${KINDS.map(x => `<option${s && s.k === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label>Room<input id="nsR" maxlength="30" autocomplete="off" value="${s ? esc(s.room) : ''}"></label></div><label>Teacher (optional)<input id="nsW" maxlength="60" autocomplete="off" value="${s ? esc(s.who) : ''}"></label><div class="btns">${s ? `<button class="btn primary" data-act="slotSave" data-id="${esc(s.id)}">Save changes</button>` : '<button class="btn primary" data-act="slotAdd">Add class</button>'}</div></div>` : '<p class="muted">Add your subjects first, then their classes.</p>';
 const refreshAtt = c => {
   const row = app.querySelector(`[data-row="${CSS.escape(c.id)}"]`);
   if (!row) return;
-  const i = attShow(c), p = row.querySelector('.pct'), st = row.querySelector('.sst');
-  p.className = `mn pct ${i.cls}`;
-  p.textContent = c.t ? pctTxt(i.pct) : '';
-  st.className = `sst ${i.cls}`;
-  st.textContent = attLine(c, i);
-  const b = row.querySelector('.srow .bar');
-  if (b) b.outerHTML = attBar(c, i);
-  row.querySelector('.snm').textContent = c.name || 'Subject';
-  const pp = row.querySelector('.pill');
-  if (pp) pp.outerHTML = pill(i, c);
+  row.outerHTML = subjRow(c);
   const all = $('#attAll'), rg = $('#ring');
   if (all) all.textContent = overallTxt();
   if (rg) rg.outerHTML = ringHTML();
@@ -1617,7 +1623,7 @@ const nextW = d => {
     const f = xl[0];
     const when = i === 1 ? 'Tomorrow' : `${DAYS[x.getDay()]} ${fmtD(dk(x))}`, um = unmarked(k, l);
     if (um.length) return `<div class="w span2"><span class="w-eb now">Today · ${pl(um.length, 'class', 'classes')} not marked</span><b class="w-ttl">Mark today's attendance</b><span class="w-sub">${esc(um.map(s => slotName(s, k)).join(', '))}</span><div class="btns" style="margin-top:8px"><button class="btn small primary" data-act="markAll" data-v="${k}">Mark ${um.length > 1 ? `all ${um.length}` : 'it'} present</button><button class="link" data-act="jump" data-v="classesToday">One by one</button></div><span class="w-sub">${when}: ${esc(slotName(f, dk(x)))} at ${fmtT(hm(f.start))}${room(f)}</span></div>`;
-    return `<div class="w span2"><span class="w-eb">${when} · ${pl(xl.length, 'class', 'classes')}</span><b class="w-ttl">${esc(slotName(f, dk(x)))}</b><span class="w-sub">${fmtT(hm(f.start))}${room(f)}</span>${l.length ? '<span class="w-sub">Done for today. Attendance marked.</span>' : ''}</div>`;
+    return `<div class="w span2"><span class="w-eb">${when} · ${pl(xl.length, 'class', 'classes')}</span><b class="w-ttl">${esc(slotName(f, dk(x)))}</b><span class="w-sub">${fmtT(hm(f.start))}${room(f)}</span>${l.length ? `<span class="w-sub">${exDay(k) ? 'Exam day, so today\'s classes count as no class.' : 'Done for today. Attendance marked.'}</span>` : ''}</div>`;
   }
   return `<div class="w span2"><span class="w-eb">Classes</span><b class="w-ttl">Nothing scheduled</b><span class="w-sub">Add your timetable in Classes.</span></div>`;
 };
@@ -1627,7 +1633,7 @@ const widgets = d => {
   const ex = st && upcoming(60).find(x => x.ex);
   if (ex) { const n = dayDiff(dk(), ex.from), on = n <= 0, one = ex.from === ex.to; out.push(`<button class="w span2 wide exam" data-act="goDl">${ic('task')}<span class="w-eb now">${on ? (one ? 'Exam today' : 'Exams on now') : 'Next exam'}</span><b class="w-big">${on ? (one ? 'Today' : ex.to === dk() ? 'Last day' : `Until ${fmtD(ex.to)}`) : n === 1 ? 'Tomorrow' : `${n} days`}</b><span class="w-sub">${esc(ex.title)}${ex.tent ? ' (date not confirmed)' : ''}</span></button>`); }
   if (st) {
-    const a = S.courses.reduce((x, c) => x + Math.min(c.a, c.t), 0), n = S.courses.reduce((x, c) => x + c.t, 0), i = attInfo({ a, t: n }, S.target), low = S.courses.filter(c => c.t >= ATT_MIN && attInfo(c, S.target).cls === 'bad').length;
+    const a = S.courses.reduce((x, c) => x + Math.min(c.a, c.t), 0), n = S.courses.reduce((x, c) => x + c.t, 0), i = attInfo({ a, t: n }, S.target), low = S.courses.filter(lowC).length;
     out.push(`<button class="w" data-act="tab" data-v="classes">${ic('att')}<span class="w-eb">Attendance</span><b class="w-big ${i.cls}">${n ? pctTxt(i.pct) : '–'}</b><span class="w-sub ${low ? 'bad' : ''}">${n ? low ? `${low} below ${S.target}%` : `All above ${S.target}%` : 'Not marked yet'}</span></button>`);
     const { n: sn } = streak();
     out.push(`<div class="w">${ic('fire')}<span class="w-eb">Streak</span><b class="w-big hl">${sn}</b><span class="w-sub">${sn === 1 ? 'day' : 'days'} of focus</span></div>`);
@@ -1666,7 +1672,7 @@ const reportHTML = d => {
   return rows.length ? `<div class="rephead"${modOn('study') ? '' : ' style="margin-top:0"'}><h3 class="h4" style="margin:0">${mon ? `${MO[d.getMonth()]} so far` : d.getDay() === 0 ? 'Your week' : 'This week so far'}</h3><div class="seg3" role="group" aria-label="Summary period" style="margin:0">${[['w', 'Week'], ['m', 'Month']].map(([v, l]) => `<button data-act="rep" data-v="${v}" aria-pressed="${(mon ? 'm' : 'w') === v}">${l}</button>`).join('')}</div></div><ul class="rep">${rows.map(([l, v]) => `<li><span>${l}</span><span>${esc(v)}</span></li>`).join('')}</ul>` : '';
 };
 const vToday = () => {
-  const d = new Date(), st = modOn('study'), list = st ? daySlots(d) : [], k = dk(d), low = st ? S.courses.filter(c => c.t >= ATT_MIN && attInfo(c, S.target).cls === 'bad') : [];
+  const d = new Date(), st = modOn('study'), list = st ? daySlots(d) : [], k = dk(d), low = st ? S.courses.filter(lowC) : [];
   const sub = `${DAYS[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()].slice(0, 3)}${st ? ` · ${list.length ? pl(list.length, 'class', 'classes') : S.hol[k] ? esc(S.hol[k]) : 'no classes'}` : ''}`;
   const rows = dayRows(d), hasCl = list.length > 0, wk = `${st ? weekHTML() : ''}${reportHTML(d)}`;
   return `<header class="sec top"><div class="mc"><p class="eyebrow">${sub}</p><h1>${greet(d)}</h1>${widgets(d)}</div></header>
@@ -1678,36 +1684,44 @@ ${wk ? `<section class="sec"><h2 class="mn">this week</h2><div class="mc">${wk}<
 };
 
 // Classes left before the semester ends, from the timetable (holidays skipped). Today's classes count only until they start.
-const leftOf = cid => {
+const leftOf = (cid, pk) => {
   if (!DATE.test(S.semEnd) || S.semEnd < dk()) return null;
   const t0 = dk(), now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
   let n = 0;
   for (let d = new Date(); dk(d) <= S.semEnd; d = shift(d, 1)) {
     const k = dk(d);
-    if (S.hol[k]) continue;
-    slotsOn(d.getDay()).forEach(s => { if (slotC(s, k) !== cid || (k === t0 && ((S.marks[k] || {})[s.id] || hm(s.start) <= nm))) return; n += wt(s, cid); });
+    if (S.hol[k] || exDay(k)) continue;
+    slotsOn(d.getDay()).forEach(s => { if (slotC(s, k) !== cid || (pk && (pk === 'pr') !== isPr(s)) || (k === t0 && ((S.marks[k] || {})[s.id] || hm(s.start) <= nm))) return; n += wt(s, cid); });
   }
   return n;
 };
-const semLeft = c => { const L = leftOf(c.id); if (!L) return null; const a = Math.min(c.a, c.t); return { L, can: Math.floor(a + L - S.target * (c.t + L) / 100 + 1e-9), best: (a + L) / (c.t + L) * 100 }; };
-const semShort = c => { const x = semLeft(c); return !x ? '' : x.can < 0 ? `${x.L} left this semester · ${S.target}% out of reach` : `${x.L} left this semester · skip at most ${x.can} in total`; };
-const semLong = c => { const x = semLeft(c); return !x ? '' : x.can < 0 ? `${pl(x.L, 'class', 'classes')} left this semester. Even attending every one ends at ${pctTxt(x.best)}, below ${S.target}%.` : `${pl(x.L, 'class', 'classes')} left this semester. You can miss ${x.can} of them and still finish at ${S.target}% or above.`; };
-const attShow = c => { const i = attInfo(c, S.target); return c.t >= ATT_MIN ? i : { ...i, cls: '' }; };
+const semLeft = (c, pk) => { const L = leftOf(c.id, pk); if (!L) return null; const x = partOf(c, pk), a = Math.min(x.a, x.t); return { L, can: Math.floor(a + L - S.target * (x.t + L) / 100 + 1e-9), best: (a + L) / (x.t + L) * 100 }; };
+const semShort = (c, pk) => { const x = semLeft(c, pk); return !x ? '' : x.can < 0 ? `${x.L} left this semester · ${S.target}% out of reach` : `${x.L} left this semester · skip at most ${x.can} in total`; };
+const semLong = (c, pk) => { const x = semLeft(c, pk); return !x ? '' : `${pk ? `${partOf(c, pk).l}: ` : ''}` + (x.can < 0 ? `${pl(x.L, 'class', 'classes')} left this semester. Even attending every one ends at ${pctTxt(x.best)}, below ${S.target}%.` : `${pl(x.L, 'class', 'classes')} left this semester. You can miss ${x.can} of them and still finish at ${S.target}% or above.`); };
+const hasPr = c => c.pt > 0 || S.slots.some(s => s.c === c.id && isPr(s));
+const parts = c => [{ k: 'th', l: 'Theory', a: c.a - c.pa, t: c.t - c.pt }, { k: 'pr', l: 'Practical', a: c.pa, t: c.pt }];
+const partOf = (c, pk) => pk ? parts(c).find(p => p.k === pk) : c;
+const slotPart = (c, s) => c && hasPr(c) ? (isPr(s) ? 'pr' : 'th') : '';
+const RANK = { bad: 0, edge: 1, ok: 2, '': 3 };
+// The part of a subject closest to falling below the target, among parts with at least min classes held.
+const attWorst = (c, min = 1) => (hasPr(c) ? parts(c) : [c]).filter(p => p.t && p.t >= min).map(p => ({ ...attInfo(p, S.target), p })).sort((x, y) => RANK[x.cls] - RANK[y.cls] || x.pct - y.pct)[0] || null;
+const lowC = c => (attWorst(c, ATT_MIN) || {}).cls === 'bad';
+const attShow = c => attWorst(c, ATT_MIN) || { ...(attWorst(c) || attInfo(c, S.target)), cls: '' };
 const nextClassK = () => { for (let i = 1; i <= 14; i++) { const x = shift(new Date(), i); if (daySlots(x).length) return dk(x); } return dk(shift(new Date(), 1)); };
 // What missing one day does to each subject on it.
 const skipHTML = () => {
   if (!S.slots.length) return '';
   const t0 = dk(), k = DATE.test(ui.skipD || '') && ui.skipD >= t0 ? ui.skipD : nextClassK(), d = parseD(k), by = new Map();
-  daySlots(d).filter(s => k > t0 || !(S.marks[k] || {})[s.id]).forEach(s => { const id = slotC(s, k); by.set(id, (by.get(id) || 0) + wt(s, id)); });
-  const rows = [...by].map(([id, n]) => { const c = cById(id); if (!c) return ''; const a = Math.min(c.a, c.t), i = attInfo({ a, t: c.t + n }, S.target); return `<li><p class="mk ${i.cls}">${pctTxt(i.pct)}</p><div><p class="dt">${sw(id)}${esc(c.short)} <span class="evt">misses ${pl(n, 'class', 'classes')}, now ${c.t ? pctTxt(a / c.t * 100) : '–'}</span></p><p class="evs ${i.cls === 'ok' ? '' : i.cls}">${esc(i.msg)}</p></div></li>`; }).join('');
-  return `<section class="sec"><div class="mc"><h2>Plan a day off</h2><p class="sub sm">See what missing a day does to each subject before you decide.</p><label for="skipD" style="margin-top:12px">Day<input id="skipD" type="date" data-f="skipD" value="${k}" min="${t0}"></label>${S.hol[k] ? `<p class="muted" style="margin-top:10px">${fmtD(k)} is already a holiday: ${esc(S.hol[k])}.</p>` : rows ? `<ul class="hols skip" style="margin-top:12px">${rows}</ul>` : `<p class="muted" style="margin-top:10px">No classes on ${WD[d.getDay()]} ${fmtD(k)}.</p>`}</div></section>`;
+  (exDay(k) ? [] : daySlots(d)).filter(s => k > t0 || !(S.marks[k] || {})[s.id]).forEach(s => { const id = slotC(s, k), key = `${id}|${slotPart(cById(id), s)}`; by.set(key, (by.get(key) || 0) + wt(s, id)); });
+  const rows = [...by].map(([key, n]) => { const [id, pk] = key.split('|'), c = cById(id); if (!c) return ''; const x = partOf(c, pk), a = Math.min(x.a, x.t), i = attInfo({ a, t: x.t + n }, S.target); return `<li><p class="mk ${i.cls}">${pctTxt(i.pct)}</p><div><p class="dt">${sw(id)}${esc(c.short)}${pk ? ` ${x.l.toLowerCase()}` : ''} <span class="evt">misses ${pl(n, 'class', 'classes')}, now ${x.t ? pctTxt(a / x.t * 100) : '–'}</span></p><p class="evs ${i.cls === 'ok' ? '' : i.cls}">${esc(i.msg)}</p></div></li>`; }).join('');
+  return `<section class="sec"><div class="mc"><h2>Plan a day off</h2><p class="sub sm">See what missing a day does to each subject before you decide.</p><label for="skipD" style="margin-top:12px">Day<input id="skipD" type="date" data-f="skipD" value="${k}" min="${t0}"></label>${S.hol[k] ? `<p class="muted" style="margin-top:10px">${fmtD(k)} is already a holiday: ${esc(S.hol[k])}.</p>` : exDay(k) ? `<p class="muted" style="margin-top:10px">${fmtD(k)} is an exam day, so its classes don't count.</p>` : rows ? `<ul class="hols skip" style="margin-top:12px">${rows}</ul>` : `<p class="muted" style="margin-top:10px">No classes on ${WD[d.getDay()]} ${fmtD(k)}.</p>`}</div></section>`;
 };
 const attLine = (c, i) => c.t ? `${Math.min(c.a, c.t)}/${c.t} · ${shortMsg(i.msg)}` : 'Not marked yet';
-const subjRow = c => { const i = attShow(c), id = esc(c.id), sl = semShort(c); return `<li class="subj" data-row="${id}"><p class="mn pct ${i.cls}">${c.t ? pctTxt(i.pct) : '–'}</p><div class="mc"><button class="tt srow" data-act="bs" data-v="sub:${id}" aria-label="Edit ${esc(c.name)}"><span class="sname">${sw(c.id)}<span class="snm">${esc(c.name)}</span>${pill(i, c)}</span><span class="sst ${i.cls}">${attLine(c, i)}</span>${sl ? `<span class="sst">${sl}</span>` : ''}${c.t ? attBar(c, i) : ''}</button></div></li>`; };
-const subEdit = c => { const id = esc(c.id), i = attInfo(c, S.target); return `<p class="bs-stat"><b class="${i.cls}">${c.t ? pctTxt(i.pct) : '–'}</b><span>${c.t ? esc(i.msg) : 'No classes marked yet.'}</span></p>${semLong(c) ? `<p class="muted sm">${semLong(c)}</p>` : ''}<label>Name<input data-f="aname" data-id="${id}" value="${esc(c.name)}" maxlength="60" autocomplete="off"></label><div class="two"><label>Attended<input type="number" inputmode="numeric" min="0" data-f="aa" data-id="${id}" value="${c.a}"></label><label>Held<input type="number" inputmode="numeric" min="0" data-f="at" data-id="${id}" value="${c.t}"></label></div><p class="muted sm">Copy these from the college ERP if they don't match.</p>${labHTML(c)}<div class="btns"><button class="btn primary" data-act="bsX">Done</button><button class="link danger" data-act="attDel" data-id="${id}">Delete subject</button></div>`; };
+const subjRow = c => { const i = attShow(c), id = esc(c.id), sl = semShort(c), P = hasPr(c) && parts(c); return `<li class="subj" data-row="${id}"><p class="mn pct ${i.cls}">${c.t ? pctTxt(i.pct) : '–'}</p><div class="mc"><button class="tt srow" data-act="bs" data-v="sub:${id}" aria-label="Edit ${esc(c.name)}"><span class="sname">${sw(c.id)}<span class="snm">${esc(c.name)}</span>${pill(i, c)}</span>${P ? P.map(p => { const q = attInfo(p, S.target), x = semShort(c, p.k); return `<span class="sst ${p.t >= ATT_MIN ? q.cls : ''}">${p.l}: ${p.t ? `${pctTxt(q.pct)}, ${attLine(p, q)}` : 'not marked yet'}</span>${x ? `<span class="sst">${x}</span>` : ''}`; }).join('') : `<span class="sst ${i.cls}">${attLine(c, i)}</span>${sl ? `<span class="sst">${sl}</span>` : ''}`}${c.t ? attBar(c, i) : ''}</button></div></li>`; };
+const subEdit = c => { const id = esc(c.id), P = hasPr(c) ? parts(c) : [c]; return `${P.map(p => { const i = attInfo(p, S.target); return `<p class="bs-stat"><b class="${i.cls}">${p.t ? pctTxt(i.pct) : '–'}</b><span>${p.l ? `${p.l}. ` : ''}${p.t ? esc(i.msg) : 'No classes marked yet.'}</span></p>${semLong(c, p.k) ? `<p class="muted sm">${semLong(c, p.k)}</p>` : ''}`; }).join('')}<label>Name<input data-f="aname" data-id="${id}" value="${esc(c.name)}" maxlength="60" autocomplete="off"></label>${hasPr(c) ? parts(c).map(p => `<div class="two"><label>${p.l} attended<input type="number" inputmode="numeric" min="0" data-f="${p.k}a" data-id="${id}" value="${p.a}"></label><label>${p.l} held<input type="number" inputmode="numeric" min="0" data-f="${p.k}t" data-id="${id}" value="${p.t}"></label></div>`).join('') : `<div class="two"><label>Attended<input type="number" inputmode="numeric" min="0" data-f="aa" data-id="${id}" value="${c.a}"></label><label>Held<input type="number" inputmode="numeric" min="0" data-f="at" data-id="${id}" value="${c.t}"></label></div>`}<p class="muted sm">Copy these from the college ERP if they don't match.</p>${labHTML(c)}<div class="btns"><button class="btn primary" data-act="bsX">Done</button><button class="link danger" data-act="attDel" data-id="${id}">Delete subject</button></div>`; };
 const vClasses = () => {
   const T = S.target, wd = ui.day || new Date().getDay() || 1, k = dk(weekDate(wd)), hol = S.hol[k], list = hol && !ui.ttEdit ? [] : slotsOn(wd), t0 = dk(), soon = S.dl.filter(d => !d.done && d.to >= t0 && dayDiff(t0, d.from) <= 3).length;
-  const P = CLP.some(([v]) => v === ui.cl) ? ui.cl : 'att', low = S.courses.filter(c => c.t >= ATT_MIN && attInfo(c, T).cls === 'bad').length;
+  const P = CLP.some(([v]) => v === ui.cl) ? ui.cl : 'att', low = S.courses.filter(lowC).length;
   let body = '';
   if (P === 'att') body = `<section class="sec attsum"><div class="mc"><div class="sumrow">${ringHTML()}<div><p id="attAll">${overallTxt()}</p><p class="muted sm" style="margin-top:6px">Target ${T}%.${DATE.test(S.semEnd) ? (S.semEnd < dk() ? ` Classes ended ${fmtD(S.semEnd)}. Set the new date in Settings.` : ` Classes end ${fmtD(S.semEnd)}.`) : ' Add the last day of classes in Settings to see how many you can still miss.'}</p></div></div></div></section>
 <div class="card"><div class="dhead"><h2>Subjects</h2><button class="link" data-act="bs" data-v="addSub">Add</button></div><ul>${S.courses.map(subjRow).join('') || '<li class="plabel">No subjects yet. Tap + to add one or import your timetable.</li>'}</ul></div>
@@ -1768,7 +1782,7 @@ const bsOpen = v => {
 };
 const bsClose = () => {
   const v = ui.bs || '', c = v.startsWith('sub:') && cById(v.slice(4));
-  if (c) { c.a = Math.min(c.a, c.t); if (!c.name.trim()) c.name = 'Subject'; }
+  if (c) { c.a = Math.min(c.a, c.t); fixPr(c); if (!c.name.trim()) c.name = 'Subject'; }
   ui.bs = null; imp = null; ui.holAdd = ui.holImp = ui.ttImp = false;
   if (c) commit(); else render();
 };
@@ -1891,8 +1905,8 @@ const setMark = (sid, v, k) => {
   const s = S.slots.find(x => x.id === sid);
   if (!s || !DATE.test(k) || k > dk() || S.hol[k]) return;
   const id = slotC(s, k), c = cById(id), w = wt(s, id), day = S.marks[k] || (S.marks[k] = {}), prev = day[sid], next = prev === v ? null : v;
-  bump(c, prev, -w);
-  bump(c, next, w);
+  bump(c, prev, -w, isPr(s));
+  bump(c, next, w, isPr(s));
   if (next) day[sid] = next; else delete day[sid];
   ui.markOpen = null;
   if (!Object.keys(day).length) delete S.marks[k];
@@ -1905,8 +1919,8 @@ const setSwap = (sid, k, cid) => {
   const was = slotC(s, k);
   if (was === cid) { render(); return; }
   const m = (S.marks[k] || {})[sid];
-  bump(cById(was), m, -wt(s, was));
-  bump(to, m, wt(s, cid));
+  bump(cById(was), m, -wt(s, was), isPr(s));
+  bump(to, m, wt(s, cid), isPr(s));
   const day = S.sub[k] || (S.sub[k] = {});
   if (cid === s.c) delete day[sid]; else day[sid] = cid;
   if (!Object.keys(day).length) delete S.sub[k];
@@ -1924,7 +1938,7 @@ const addSub = () => {
 const attEdit = id => {
   if (ui.attOpen === id) {
     const c = cById(id);
-    if (c) { c.a = Math.min(c.a, c.t); if (!c.name.trim()) c.name = 'Subject'; }
+    if (c) { c.a = Math.min(c.a, c.t); fixPr(c); if (!c.name.trim()) c.name = 'Subject'; }
     ui.attOpen = null;
     saveUi();
     commit();
@@ -1955,12 +1969,14 @@ const slotSave = id => {
   if (!s || !cSel || !cById(cSel.value)) return;
   if (!TIME.test(st) || !TIME.test(en) || hm(en) <= hm(st)) { toast('The end time must be after the start time.'); return; }
   const old = { ...s };
+  const kind = (from, to) => { if (isPr(from) === isPr(to)) return; Object.entries(S.marks).forEach(([k, m]) => { const v = m[s.id], c = cById(slotC(from, k)); bump(c, v, -wt(from, c && c.id), isPr(from)); bump(c, v, wt(to, c && c.id), isPr(to)); }); };
   Object.assign(s, { day: +$('#nsD').value, start: st, end: en, c: cSel.value, k: KINDS.includes(kk) ? kk : 'Lecture', room: $('#nsR').value.trim().slice(0, 30), who: (($('#nsW') || {}).value || '').trim().slice(0, 60) });
   ui.bs = null;
   ui.day = s.day;
+  kind(old, s);
   saveUi();
   commit();
-  toast('Class saved', () => { Object.assign(s, old); commit(); });
+  toast('Class saved', () => { const now = { ...s }; Object.assign(s, old); kind(now, s); commit(); });
 };
 const slotDel = id => { const i = S.slots.findIndex(s => s.id === id); if (i < 0) return; const [s] = S.slots.splice(i, 1); commit(); toast(`Removed ${slotName(s)}`, () => { S.slots.push(s); commit(); }); };
 const newSem = () => {
@@ -1990,7 +2006,7 @@ const ringHTML = () => {
   return `<div class="ring ${i.cls}" id="ring" role="img" aria-label="Overall attendance ${n ? pctTxt(i.pct) : 'not marked yet'}, target ${S.target}%"><svg viewBox="0 0 104 104"><circle class="rt" cx="52" cy="52" r="${R}"/><circle class="rv" cx="52" cy="52" r="${R}" stroke-dasharray="${(n ? a / n * C : 0).toFixed(1)} 999" transform="rotate(-90 52 52)"/>${n ? `<line class="rk" x1="${pt(28)}" x2="${pt(44)}"/>` : ''}</svg><b>${n ? pctTxt(i.pct) : '–'}</b><span>overall</span></div>`;
 };
 const pill = (i, c) => c.t && i.cls ? `<span class="pill ${i.cls}">${i.cls === 'ok' ? 'Safe' : i.cls === 'edge' ? 'At limit' : 'Low'}</span>` : '';
-const unmarked = (k, list) => { if (k > dk() || S.hol[k]) return []; const d = new Date(), now = k === dk() ? d.getHours() * 60 + d.getMinutes() : 1e9; return list.filter(s => hm(s.start) <= now && !(S.marks[k] || {})[s.id]); };
+const unmarked = (k, list) => { if (k > dk() || S.hol[k] || exDay(k)) return []; const d = new Date(), now = k === dk() ? d.getHours() * 60 + d.getMinutes() : 1e9; return list.filter(s => hm(s.start) <= now && !(S.marks[k] || {})[s.id]); };
 const allBtn = (k, list) => { const n = unmarked(k, list).length; return n > 1 ? `<button class="btn small primary" data-act="markAll" data-v="${k}">Mark all ${n} present</button>` : ''; };
 const markAll = k => {
   const um = unmarked(k, slotsOn(parseD(k).getDay()));
@@ -2011,12 +2027,12 @@ let enterT = 0;
 const enter = () => { clearTimeout(enterT); app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter'); enterT = setTimeout(() => app.classList.remove('enter'), 1100); };
 const daySlots = d => S.hol[dk(d)] ? [] : slotsOn(d.getDay());
 const wt = (s, cid) => s.k === 'Lab' && (cById(cid) || {}).lab2 ? 2 : 1;
-const bump = (c, m, d) => { if (!c || (m !== 'p' && m !== 'a')) return; if (m === 'p') c.a += d; c.t = Math.max(0, c.t + d); c.a = Math.min(Math.max(0, c.a), c.t); };
+const bump = (c, m, d, pr) => { if (!c || (m !== 'p' && m !== 'a')) return; if (m === 'p') c.a += d; c.t = Math.max(0, c.t + d); c.a = Math.min(Math.max(0, c.a), c.t); if (pr) { if (m === 'p') c.pa += d; c.pt += d; } fixPr(c); };
 const MCUT = () => dk(shift(new Date(), -KEEP));
 const labSet = (id, two) => {
   const c = cById(id);
   if (!c || !!c.lab2 === two) return;
-  for (const [k, day] of Object.entries(S.marks)) for (const [sid, m] of Object.entries(day)) { const s = S.slots.find(x => x.id === sid); if (s && s.k === 'Lab' && slotC(s, k) === id) bump(c, m, two ? 1 : -1); }
+  for (const [k, day] of Object.entries(S.marks)) for (const [sid, m] of Object.entries(day)) { const s = S.slots.find(x => x.id === sid); if (s && s.k === 'Lab' && slotC(s, k) === id) bump(c, m, two ? 1 : -1, true); }
   if (two) c.lab2 = true; else delete c.lab2;
   commit();
   toast(`A ${c.short} lab now counts as ${two ? '2 classes' : '1 class'}`, () => labSet(id, !two));
@@ -2030,7 +2046,7 @@ const holAdd = (list, msg) => {
   if (!L.length) return 0;
   const snap = snapAtt();
   L.forEach(([k, n]) => {
-    Object.entries(S.marks[k] || {}).forEach(([sid, m]) => { const s = S.slots.find(x => x.id === sid); if (s) { const id = slotC(s, k); bump(cById(id), m, -wt(s, id)); } });
+    Object.entries(S.marks[k] || {}).forEach(([sid, m]) => { const s = S.slots.find(x => x.id === sid); if (s) { const id = slotC(s, k); bump(cById(id), m, -wt(s, id), isPr(s)); } });
     delete S.marks[k];
     S.hol[k] = str(n, 40).trim() || 'Holiday';
   });
@@ -2230,7 +2246,7 @@ const calHTML = () => {
   const cells = [...Array(lead)].map(() => '<span></span>');
   for (let i = 1; i <= days; i++) {
     const d = new Date(y, mo, i), k = dk(d), hol = S.hol[k], l = hol ? [] : slotsOn(d.getDay()), mk = S.marks[k] || {}, ex = exOn(k);
-    const dots = l.map(s => { const m = mk[s.id], w = wt(s, slotC(s, k)); if (m === 'p') p += w; else if (m === 'a') a += w; return `<i class="${m || (k < t0 ? 'u' : 'f')}"></i>`; }).join('');
+    const dots = l.map(s => { const m = mk[s.id], w = wt(s, slotC(s, k)); if (m === 'p') p += w; else if (m === 'a') a += w; return `<i class="${m || (ex.length ? 'c' : k < t0 ? 'u' : 'f')}"></i>`; }).join('');
     cells.push(`<button class="cd${k === t0 ? ' today' : ''}${hol ? ' hol' : ''}${d.getDay() === 0 ? ' sun' : ''}${ex.length ? ' exd' : ''}" data-act="calDay" data-v="${k}" aria-pressed="${ui.calSel === k}" aria-label="${DAYS[d.getDay()]} ${i} ${MO[mo]}${hol ? `, holiday: ${esc(hol)}` : l.length ? `, ${pl(l.length, 'class', 'classes')}` : ''}${ex.length ? `, ${pl(ex.length, 'exam', 'exams')}: ${esc(ex.map(x => x.title).join('; '))}` : ''}"><span>${i}</span>${hol ? '<b class="hh">off</b>' : `<span class="dots">${dots}</span>`}${ex.length ? '<b class="hh ex">exam</b>' : ''}</button>`);
   }
   const sel = ui.calSel && ui.calSel.slice(0, 7) === `${y}-${pad(mo + 1)}` ? ui.calSel : null;
@@ -2399,10 +2415,12 @@ app.addEventListener('input', e => {
   if (f === 'skipD') { if (DATE.test(el.value)) { ui.skipD = el.value; saveUi(); render(); } return; }
   if (f === 'wtT') { const v = num(el.value, 1, 30); if (v !== null) { S.health.wt = Math.round(v); commit(false); } return; }
   if (f === 'wNote') { const w = dayW(); if (w) { w.note = el.value.slice(0, 200); commit(false); } return; }
-  if (f === 'aname' || f === 'aa' || f === 'at') {
+  if (['aname', 'aa', 'at', 'tha', 'tht', 'pra', 'prt'].includes(f)) {
     const c = cById(el.dataset.id);
     if (!c) return;
-    if (f === 'aname') c.name = el.value.slice(0, 60); else c[f === 'aa' ? 'a' : 't'] = cnt(el.value);
+    if (f === 'aname') c.name = el.value.slice(0, 60);
+    else if (f === 'aa' || f === 'at') c[f === 'aa' ? 'a' : 't'] = cnt(el.value);
+    else { const [th, pr] = parts(c), x = { tha: th.a, tht: th.t, pra: pr.a, prt: pr.t, [f]: cnt(el.value) }; Object.assign(c, { a: x.tha + x.pra, t: x.tht + x.prt, pa: x.pra, pt: x.prt }); }
     commit(false);
     refreshAtt(c);
     return;
